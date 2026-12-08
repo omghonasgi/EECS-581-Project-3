@@ -17,3 +17,4 @@ Requirement ID,Description,Story Points,Priority,Sprint Number
 16,User can add friends and see which friends are connected to their account,5,4,3
 17,User can view experiences shared by friends on the map,8,5,3
 18,User can comment on a friend's shared experience,5,5,3
+19,Presentation video detailing the components of the project,8,6,4
