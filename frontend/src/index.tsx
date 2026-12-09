@@ -5,6 +5,7 @@ import Login from "./components/Login";
 import Map from "./components/Map";
 import Experience from "./components/Experience";
 import Profile from "./components/Profile";
+import Friends from "./components/Friends";
 import { AuthProvider, useAuth } from "./lib/AuthProvider";
 import "./index.css";
 
@@ -16,12 +17,6 @@ import "./index.css";
 function DevNav() {
   const { session, loading, signOut } = useAuth();
   const navigate = useNavigate();
-  const linkStyle = {
-    color: "blue",
-    textDecoration: "underline",
-    marginRight: "1rem",
-  };
-
   // Req 13 Logout (Arin Shah): end the Supabase session and return to /login.
   async function handleLogout() {
     await signOut();
@@ -29,17 +24,18 @@ function DevNav() {
   }
 
   return (
-    <nav style={{ padding: "1rem" }}>
+    <nav className="app-nav">
       {!loading && (session ? (
         <>
-          <Link to="/map" style={linkStyle}>Map</Link>
-          <Link to="/profile" style={linkStyle}>Profile</Link>
+          <Link to="/map">Map</Link>
+          <Link to="/friends">Friends</Link>
+          <Link to="/profile">Profile</Link>
           <button type="button" onClick={handleLogout}>
             Log out
           </button>
         </>
       ) : (
-        <Link to="/login" style={linkStyle}>Login</Link>
+        <Link to="/login">Login</Link>
       ))}
     </nav>
   );
@@ -80,6 +76,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             element={
               <ProtectedRoute>
                 <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/friends"
+            element={
+              <ProtectedRoute>
+                <Friends />
               </ProtectedRoute>
             }
           />
