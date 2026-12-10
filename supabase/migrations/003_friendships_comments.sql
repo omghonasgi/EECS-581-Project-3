@@ -196,9 +196,7 @@ as $$
   order by f.created_at desc;
 $$;
 
--- ===========================================================================
 -- comments
--- ===========================================================================
 create table if not exists public.comments (
   id            bigint generated always as identity primary key,
   experience_id bigint not null references public.experiences (id) on delete cascade,
@@ -293,9 +291,7 @@ as $$
   order by c.created_at asc;
 $$;
 
--- ---------------------------------------------------------------------------
 -- Only signed-in users may call the helpers.
--- ---------------------------------------------------------------------------
 revoke all on function public.are_friends(uuid, uuid)             from public, anon;
 revoke all on function public.send_friend_request(text)            from public, anon;
 revoke all on function public.accept_friend_request(bigint)        from public, anon;
