@@ -1,35 +1,4 @@
--- TripTrace - Sprint 3, Arin Shah
--- Req 15 backend (friend requests / friendships) + Req 18 comments table.
---
--- Run once in the Supabase dashboard: SQL Editor -> New query -> paste -> Run.
--- Safe to re-run. Needs 001 (profiles, touch_updated_at) and 002 (experiences).
---
--- Frontend usage (all through the shared client in src/lib/supabase.ts):
---
---   Adam (friend request UI):
---     supabase.rpc('send_friend_request',    { p_username: 'jal' })
---     supabase.rpc('accept_friend_request',  { p_request_id: 12 })
---     supabase.rpc('decline_friend_request', { p_request_id: 12 })
---     supabase.rpc('remove_friendship',      { p_friendship_id: 12 })  -- unfriend / cancel a sent request
---     supabase.rpc('my_friendships')   -> [{ id, friend_id, friend_username, status, direction, created_at }]
---          status:    'pending' | 'accepted'
---          direction: 'incoming' (they asked you) | 'outgoing' (you asked them)
---
---   Jal (comment UI):
---     supabase.rpc('list_comments', { p_experience_id: 5 })
---          -> [{ id, experience_id, author_id, author_username, body, created_at, updated_at }]
---     supabase.from('comments').insert({ experience_id: 5, body: 'Looks fun!' })
---     supabase.from('comments').update({ body }).eq('id', commentId)   -- author only
---     supabase.from('comments').delete().eq('id', commentId)           -- author or experience owner
---
--- Errors raised by the helpers have readable messages; show error.message.
 
--- ===========================================================================
--- friendships
--- One row per pair of users. A request starts as 'pending' and becomes
--- 'accepted'. Declining or unfriending deletes the row, so the pair can try
--- again later. Only one row may ever exist per pair, in either direction.
--- ===========================================================================
 create table if not exists public.friendships (
   id           bigint generated always as identity primary key,
   requester_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -51,9 +20,7 @@ create trigger friendships_touch_updated_at
   for each row execute function public.touch_updated_at();   -- defined in 001
 
 -- RLS: you only see rows you are part of. There are no insert/update
--- policies on purpose: every change goes through the helpers below, which
--- enforce the rules (no self requests, no duplicates, only the addressee
--- can accept). Either side may delete (cancel / decline / unfriend).
+
 alter table public.friendships enable row level security;
 
 drop policy if exists "friendships: select own" on public.friendships;
@@ -66,10 +33,7 @@ create policy "friendships: delete own" on public.friendships
   for delete to authenticated
   using (auth.uid() in (requester_id, addressee_id));
 
--- ---------------------------------------------------------------------------
--- are_friends(a, b): true only for an accepted friendship. Used by the
--- comments policies. SECURITY DEFINER so it can check rows the caller can't see.
--- ---------------------------------------------------------------------------
+
 create or replace function public.are_friends(p_user_a uuid, p_user_b uuid)
 returns boolean
 language sql
@@ -85,11 +49,7 @@ as $$
   );
 $$;
 
--- ---------------------------------------------------------------------------
--- send_friend_request(username)
--- If that user already sent YOU a pending request, this accepts it instead
--- of creating a duplicate.
--- ---------------------------------------------------------------------------
+
 create or replace function public.send_friend_request(p_username text)
 returns public.friendships
 language plpgsql
@@ -256,7 +216,6 @@ create trigger comments_touch_updated_at
   for each row execute function public.touch_updated_at();
 
 -- Who owns an experience. SECURITY DEFINER because experiences RLS hides
--- other users' rows, and the comment policies need to know the owner.
 create or replace function public.experience_owner(p_experience_id bigint)
 returns uuid
 language sql
@@ -267,7 +226,6 @@ as $$
   select user_id from public.experiences where id = p_experience_id;
 $$;
 
--- Can the signed-in user see/comment on this experience?
 -- The owner, or an accepted friend of the owner.
 create or replace function public.can_comment_on(p_experience_id bigint)
 returns boolean
@@ -311,7 +269,6 @@ create policy "comments: delete own or owner" on public.comments
   for delete to authenticated
   using (author_id = auth.uid() or public.experience_owner(experience_id) = auth.uid());
 
--- list_comments(experience_id): comments oldest-first with the author's
 -- username, for Jal's UI. Returns nothing if you don't have access.
 create or replace function public.list_comments(p_experience_id bigint)
 returns table (
