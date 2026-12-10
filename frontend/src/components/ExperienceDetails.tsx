@@ -12,6 +12,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { deleteExperience, type Experience } from '../lib/experiences';
+import Comments from './Comments';
 
 type ExperienceDetailsProps = {
   experience: Experience;
@@ -133,6 +134,8 @@ export default function ExperienceDetails({
             </div>
           )}
         </section>
+
+        <Comments experienceId={experience.id} />
 
         {!readOnly && (
           <>
