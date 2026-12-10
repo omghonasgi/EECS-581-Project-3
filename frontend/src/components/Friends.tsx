@@ -51,6 +51,28 @@ export default function Friends() {
     };
   }, [retryCount]);
 
+  // Axel Bengoa (Sprint 3, Req 16): keep the Friends list live. When the other
+  // person accepts (or declines / unfriends) on their side, Supabase Realtime
+  // tells us and we reload, so the accepted list updates without a refresh.
+  // Needs supabase/migrations/004 (adds friendships to supabase_realtime).
+  useEffect(() => {
+    const channel = supabase
+      .channel("friendships-changes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "friendships" },
+        () => {
+          reloadFriendships().catch((error) =>
+            console.error("Refreshing friendships failed", error)
+          );
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, []);
+
   async function reloadFriendships() {
     const { data, error } = await supabase.rpc("my_friendships");
     if (error) throw error;

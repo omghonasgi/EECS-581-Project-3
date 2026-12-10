@@ -19,7 +19,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { saveExperience, type Experience as SavedExperience } from '../lib/experiences';
+import { saveExperience, SHARE_NOT_READY, type Experience as SavedExperience } from '../lib/experiences';
 
 const PHOTO_TYPES = ['image/jpeg', 'image/png'];
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -48,6 +48,8 @@ export default function Experience() {
   const [rating, setRating] = useState<number>(editingExperience?.rating ?? 0); // 0 = not rated yet
   const [notes, setNotes] = useState<string>(editingExperience?.notes ?? '');
   const MAX_NOTES = 2000;
+  // Axel Bengoa (Sprint 3, Req 17): owner opts in to sharing with accepted friends
+  const [sharedWithFriends, setSharedWithFriends] = useState<boolean>(editingExperience?.sharedWithFriends ?? false);
   // Existing photos already have signed Storage URLs from the map's load
   const [existingPhotos, setExistingPhotos] = useState<ExistingPhoto[]>(
     () => editingExperience?.photos.map((p) => ({ id: p.id, url: p.url })) ?? []
@@ -120,12 +122,13 @@ export default function Experience() {
         state,
         rating: rating || null,
         notes,
+        sharedWithFriends,
         keepPhotoIds: existingPhotos.map((p) => p.id),
         newFiles: photos,
       });
     } catch (err) {
       console.error('Saving experience failed', err);
-      setError('Could not save this experience. Please try again.');
+      setError(err instanceof Error && err.message === SHARE_NOT_READY ? SHARE_NOT_READY : 'Could not save this experience. Please try again.');
       setSaving(false);
       return;
     }
@@ -241,6 +244,24 @@ export default function Experience() {
           />
           <p style={{ margin: '0.25rem 0 0', textAlign: 'right', fontSize: '0.85rem', color: notes.length >= MAX_NOTES ? '#991b1b' : '#64748b' }}>
             {notes.length} / {MAX_NOTES}
+          </p>
+        </div>
+
+        {/* Axel Bengoa - Sprint 3 share flag (Req 17) */}
+        <div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontWeight: 'bold', color: '#334155', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={sharedWithFriends}
+              onChange={(e) => setSharedWithFriends(e.target.checked)}
+              style={{ width: '1.1rem', height: '1.1rem', cursor: 'pointer' }}
+            />
+            Share with friends
+          </label>
+          <p style={{ margin: '0.25rem 0 0 1.7rem', fontSize: '0.85rem', color: '#64748b' }}>
+            {sharedWithFriends
+              ? 'Your accepted friends can see this experience on their map.'
+              : 'Only you can see this experience.'}
           </p>
         </div>
 
