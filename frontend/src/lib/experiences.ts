@@ -31,6 +31,7 @@ export type Experience = {
   state: string;
   rating: number | null;
   notes: string;
+  sharedWithFriends: boolean; // Req 17: visible to accepted friends when true
   photos: Photo[];
 };
 
@@ -45,10 +46,20 @@ type ExperienceRow = {
   state: string;
   rating: number | null;
   notes: string;
+  shared_with_friends: boolean;
   photos: PhotoRow[];
 };
 
-const SELECT = 'id, user_id, title, lat, lng, country, state, rating, notes, photos (id, path, name, created_at)';
+const SELECT = 'id, user_id, title, lat, lng, country, state, rating, notes, shared_with_friends, photos (id, path, name, created_at)';
+const SELECT_WITHOUT_SHARE = SELECT.replace('shared_with_friends, ', '');
+
+// Until supabase/migrations/004 has been run, experiences has no
+// shared_with_friends column. Detect that so loading and saving keep working.
+export const SHARE_NOT_READY =
+  'Sharing with friends is not set up in the database yet (run supabase/migrations/004). Untick "Share with friends" to save.';
+function missingShareColumn(error: { message?: string } | null): boolean {
+  return Boolean(error && error.message?.includes('shared_with_friends'));
+}
 
 async function currentUserId(): Promise<string> {
   const { data, error } = await supabase.auth.getUser();
@@ -78,6 +89,7 @@ async function withSignedPhotos(rows: ExperienceRow[]): Promise<Experience[]> {
     state: row.state,
     rating: row.rating,
     notes: row.notes,
+    sharedWithFriends: row.shared_with_friends ?? false,
     photos: [...row.photos]
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
       .filter((p) => urlByPath.has(p.path))
@@ -89,11 +101,15 @@ async function withSignedPhotos(rows: ExperienceRow[]): Promise<Experience[]> {
 // rated at least that many stars; null/undefined returns everything.
 export async function listExperiences(opts: { minRating?: number | null } = {}): Promise<Experience[]> {
   const userId = await currentUserId();
-  let query = supabase.from('experiences').select(SELECT).eq('user_id', userId).order('created_at');
-  if (opts.minRating) query = query.gte('rating', opts.minRating);
-  const { data, error } = await query;
+  const run = (columns: string) => {
+    let query = supabase.from('experiences').select(columns).eq('user_id', userId).order('created_at');
+    if (opts.minRating) query = query.gte('rating', opts.minRating);
+    return query;
+  };
+  let { data, error } = await run(SELECT);
+  if (missingShareColumn(error)) ({ data, error } = await run(SELECT_WITHOUT_SHARE));
   if (error) throw error;
-  return withSignedPhotos((data ?? []) as ExperienceRow[]);
+  return withSignedPhotos((data ?? []) as unknown as ExperienceRow[]);
 }
 
 export type SaveExperienceInput = {
@@ -105,6 +121,7 @@ export type SaveExperienceInput = {
   state: string;
   rating: number | null;
   notes: string;
+  sharedWithFriends: boolean; // "Share with friends" checkbox
   keepPhotoIds: number[]; // existing photos the user did not remove (edit only)
   newFiles: File[]; // newly selected photos to upload
 };
@@ -131,6 +148,13 @@ export async function saveExperience(input: SaveExperienceInput): Promise<number
     state: input.state,
     rating: input.rating,
     notes: input.notes,
+    shared_with_friends: input.sharedWithFriends,
+  };
+  // Same fields without the share flag, for a database without migration 004.
+  const { shared_with_friends: _share, ...fieldsWithoutShare } = fields;
+  const fallbackFields = () => {
+    if (input.sharedWithFriends) throw new Error(SHARE_NOT_READY);
+    return fieldsWithoutShare;
   };
 
   let experienceId: number;
@@ -138,7 +162,9 @@ export async function saveExperience(input: SaveExperienceInput): Promise<number
 
   if (input.id) {
     experienceId = input.id;
-    const { error } = await supabase.from('experiences').update(fields).eq('id', experienceId);
+    const update = (values: object) => supabase.from('experiences').update(values).eq('id', experienceId);
+    let { error } = await update(fields);
+    if (missingShareColumn(error)) ({ error } = await update(fallbackFields()));
     if (error) throw error;
 
     // Work out which saved photos were removed in the edit form.
@@ -155,8 +181,11 @@ export async function saveExperience(input: SaveExperienceInput): Promise<number
       removedPaths = removed.map((p) => p.path);
     }
   } else {
-    const { data, error } = await supabase.from('experiences').insert({ ...fields, user_id: userId }).select('id').single();
-    if (error) throw error;
+    const insert = (values: object) =>
+      supabase.from('experiences').insert({ ...values, user_id: userId }).select('id').single();
+    let { data, error } = await insert(fields);
+    if (missingShareColumn(error)) ({ data, error } = await insert(fallbackFields()));
+    if (error || !data) throw error ?? new Error('Saving the experience failed.');
     experienceId = data.id;
   }
 

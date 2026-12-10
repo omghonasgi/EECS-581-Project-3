@@ -71,6 +71,7 @@ export default function ExperienceDetails({ experience, onClose, onDelete }: Exp
           <div>
             <h2 className="experience-details-title">{experience.title}</h2>
             {where && <p className="experience-details-where">{where}</p>}
+            {experience.sharedWithFriends && <p className="experience-details-muted">Shared with friends</p>}
           </div>
           <button type="button" className="experience-details-close" onClick={onClose} aria-label="Close details" disabled={deleting}>
             ×
