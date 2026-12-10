@@ -6,7 +6,8 @@
 //   next controls and Escape to close.
 //
 // Edit (Req 8) and delete (Req 9) actions belong in the
-// .experience-details-actions area at the bottom of the panel.
+// .experience-details-actions area at the bottom of the panel (hidden when
+// readOnly is true for a friend's shared experience).
 
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -14,11 +15,17 @@ import { deleteExperience, type Experience } from '../lib/experiences';
 
 type ExperienceDetailsProps = {
   experience: Experience;
+  readOnly?: boolean;
   onClose: () => void;
-  onDelete: (experienceId: number, cleanupWarning?: string) => void;
+  onDelete?: (experienceId: number, cleanupWarning?: string) => void;
 };
 
-export default function ExperienceDetails({ experience, onClose, onDelete }: ExperienceDetailsProps) {
+export default function ExperienceDetails({
+  experience,
+  readOnly = false,
+  onClose,
+  onDelete,
+}: ExperienceDetailsProps) {
   const navigate = useNavigate();
   // Photos arrive with signed Supabase Storage URLs (lib/experiences.ts)
   const urls = experience.photos.map((photo) => photo.url);
@@ -46,13 +53,14 @@ export default function ExperienceDetails({ experience, onClose, onDelete }: Exp
   }, [viewing, urls.length, onClose, deleting]);
 
   async function handleDelete() {
+    if (readOnly) return;
     if (!window.confirm(`Permanently delete "${experience.title}" and its attached photos?`)) return;
 
     setDeleting(true);
     setDeleteError('');
     try {
       const result = await deleteExperience(experience);
-      onDelete(experience.id, result.cleanupWarning);
+      onDelete?.(experience.id, result.cleanupWarning);
     } catch (error) {
       console.error('Deleting experience failed', error);
       setDeleteError('Could not delete this experience. Please try again.');
@@ -71,7 +79,13 @@ export default function ExperienceDetails({ experience, onClose, onDelete }: Exp
           <div>
             <h2 className="experience-details-title">{experience.title}</h2>
             {where && <p className="experience-details-where">{where}</p>}
-            {experience.sharedWithFriends && <p className="experience-details-muted">Shared with friends</p>}
+            {readOnly ? (
+              <p className="experience-details-muted">
+                {experience.ownerUsername ? `Shared by ${experience.ownerUsername}` : 'Shared by a friend'}
+              </p>
+            ) : (
+              experience.sharedWithFriends && <p className="experience-details-muted">Shared with friends</p>
+            )}
           </div>
           <button type="button" className="experience-details-close" onClick={onClose} aria-label="Close details" disabled={deleting}>
             ×
@@ -120,25 +134,29 @@ export default function ExperienceDetails({ experience, onClose, onDelete }: Exp
           )}
         </section>
 
-        <div className="experience-details-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => navigate('/experience', { state: { experience } })}
-            disabled={deleting}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className="experience-details-delete"
-            onClick={handleDelete}
-            disabled={deleting}
-          >
-            {deleting ? 'Deleting...' : 'Delete'}
-          </button>
-        </div>
-        {deleteError && <p className="experience-details-delete-error" role="alert">{deleteError}</p>}
+        {!readOnly && (
+          <>
+            <div className="experience-details-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => navigate('/experience', { state: { experience } })}
+                disabled={deleting}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="experience-details-delete"
+                onClick={handleDelete}
+                disabled={deleting}
+              >
+                {deleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+            {deleteError && <p className="experience-details-delete-error" role="alert">{deleteError}</p>}
+          </>
+        )}
       </aside>
 
       {viewing !== null && urls[viewing] && (

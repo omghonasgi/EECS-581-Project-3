@@ -5,11 +5,11 @@
 //                 Leaflet + React-Leaflet + OpenStreetMap tiles. Pan by
 //                 dragging, zoom with the scroll wheel and the on-screen
 //                 +/- buttons.
+//                 Sprint 3: Render accepted friends' shared markers with a
+//                 distinct icon/color and open read-only details on click.
 //   Jal Maru    - Add the "click the map to place an experience" flow:
 //                 capture lat/lng + country + state and open Experience.tsx
 //                 prefilled with that point. Render saved experience markers.
-//
-// Leave this component empty for now so each developer can fill in their part.
 
 import { useState, useEffect, useRef, FormEvent } from 'react';
 import { MapContainer, TileLayer, Marker, Tooltip, useMapEvents, useMap, ZoomControl } from 'react-leaflet';
@@ -24,11 +24,29 @@ import ExperienceDetails from './ExperienceDetails';
 import L from 'leaflet';
 import icon from 'leaflet/dist/images/marker-icon.png';
 import iconShadow from 'leaflet/dist/images/marker-shadow.png';
-L.Marker.prototype.options.icon = L.icon({
+
+const ownMarkerIcon = L.icon({
   iconUrl: icon,
   shadowUrl: iconShadow,
   iconSize: [25, 41],
-  iconAnchor: [12, 41]
+  iconAnchor: [12, 41],
+});
+L.Marker.prototype.options.icon = ownMarkerIcon;
+
+// Distinct violet pin with star emblem for accepted friends' shared experiences
+const friendPinSvg = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="25" height="41" viewBox="0 0 25 41">
+    <path d="M12.5 0C5.6 0 0 5.6 0 12.5C0 21.9 12.5 41 12.5 41S25 21.9 25 12.5C25 5.6 19.4 0 12.5 0Z" fill="#7c3aed" stroke="#4c1d95" stroke-width="1.2"/>
+    <circle cx="12.5" cy="12.5" r="6" fill="#ffffff"/>
+    <circle cx="12.5" cy="12.5" r="2.6" fill="#7c3aed"/>
+  </svg>`
+);
+
+const friendMarkerIcon = L.icon({
+  iconUrl: `data:image/svg+xml;charset=UTF-8,${friendPinSvg}`,
+  shadowUrl: iconShadow,
+  iconSize: [25, 41],
+  iconAnchor: [12, 41],
 });
 
 type SearchSuggestion =
@@ -89,9 +107,8 @@ export default function Map() {
   const { user } = useAuth();
 
   useEffect(() => {
-    // Load the signed-in user's experiences from Supabase (RLS = own rows).
-    // Re-runs when the user or rating filter changes, and on every visit to
-    // /map, so saves and edits show up as soon as the form navigates back.
+    // Load the signed-in user's experiences plus accepted friends' shared
+    // experiences from Supabase (RLS filters out non-friends and unshared rows).
     if (!user) return;
     let cancelled = false;
     setLoadError('');
@@ -101,7 +118,7 @@ export default function Map() {
       })
       .catch((error) => {
         console.error('Loading experiences failed', error);
-        if (!cancelled) setLoadError('Could not load your experiences.');
+        if (!cancelled) setLoadError('Could not load experiences.');
       });
     return () => {
       cancelled = true;
@@ -115,7 +132,7 @@ export default function Map() {
 
   const selectedExperience = experiences.find((exp) => exp.id === selectedId);
 
-  // Match saved experiences by title, country, or state (local, no network).
+  // Match saved experiences (own + friends' shared) by title, country, or state.
   function matchingExperiences(query: string): SearchSuggestion[] {
     const q = query.toLowerCase();
     return experiences
@@ -123,23 +140,29 @@ export default function Map() {
         const title = String(exp.title ?? '').toLowerCase();
         const country = String(exp.country ?? '').toLowerCase();
         const state = String(exp.state ?? '').toLowerCase();
-        return title.includes(q) || country.includes(q) || state.includes(q);
+        const owner = String(exp.ownerUsername ?? '').toLowerCase();
+        return title.includes(q) || country.includes(q) || state.includes(q) || owner.includes(q);
       })
       .slice(0, 5)
       .map((exp) => {
+        const isFriend = exp.userId !== user?.id;
         const where = [exp.state, exp.country].filter(Boolean).join(', ');
+        const locationText = where || `${Number(exp.lat).toFixed(2)}, ${Number(exp.lng).toFixed(2)}`;
+        const friendPrefix = isFriend
+          ? `Shared by ${exp.ownerUsername ?? 'friend'} · `
+          : '';
         return {
           kind: 'experience' as const,
           id: exp.id,
           label: exp.title || 'Untitled experience',
-          detail: where || `${Number(exp.lat).toFixed(2)}, ${Number(exp.lng).toFixed(2)}`,
+          detail: `${friendPrefix}${locationText}`,
           lat: exp.lat,
           lng: exp.lng,
         };
       });
   }
 
-  // Debounced suggestions: user's experiences first, then Nominatim places.
+  // Debounced suggestions: user's & friends' experiences first, then Nominatim places.
   useEffect(() => {
     const query = searchParams.q.trim();
     if (query.length < 2) {
@@ -295,7 +318,7 @@ export default function Map() {
           {showSuggestions && suggestions.length > 0 && (
             <ul className="map-search-suggestions" role="listbox">
               {suggestions.some((s) => s.kind === 'experience') && (
-                <li className="map-search-group-label" aria-hidden="true">Your experiences</li>
+                <li className="map-search-group-label" aria-hidden="true">Experiences</li>
               )}
               {suggestions.filter((s) => s.kind === 'experience').map((item) => (
                 <li key={`exp-${item.id}`} role="option">
@@ -381,21 +404,30 @@ export default function Map() {
         <MapInteraction isAdding={isAdding} onLocationSelect={handleMapClick} />
         <FlyToSearch target={searchTarget} />
         
-        {experiences.map((exp) => (
-          <Marker
-            key={exp.id}
-            position={[exp.lat, exp.lng]}
-            eventHandlers={{ click: () => setSelectedId(exp.id) }}
-          >
-            {/* Title on hover so markers can be told apart before opening details */}
-            <Tooltip direction="top" offset={[0, -36]}>{exp.title}</Tooltip>
-          </Marker>
-        ))}
+        {experiences.map((exp) => {
+          const isFriend = exp.userId !== user?.id;
+          const tooltipText = isFriend
+            ? `${exp.title} (${exp.ownerUsername ?? 'Friend'})`
+            : exp.title;
+
+          return (
+            <Marker
+              key={exp.id}
+              position={[exp.lat, exp.lng]}
+              icon={isFriend ? friendMarkerIcon : ownMarkerIcon}
+              eventHandlers={{ click: () => setSelectedId(exp.id) }}
+            >
+              {/* Title on hover so own and friend markers can be told apart */}
+              <Tooltip direction="top" offset={[0, -36]}>{tooltipText}</Tooltip>
+            </Marker>
+          );
+        })}
       </MapContainer>
 
       {selectedExperience && (
         <ExperienceDetails
           experience={selectedExperience}
+          readOnly={selectedExperience.userId !== user?.id}
           onClose={() => setSelectedId(null)}
           onDelete={(deletedId, cleanupWarning) => {
             setExperiences((current) => current.filter((experience) => experience.id !== deletedId));

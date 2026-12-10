@@ -1,14 +1,14 @@
 // Experience persistence on Supabase Postgres + Storage (Axel Bengoa, Sprint 2).
 //
 // Replaces the Sprint 1 localStorage list and the IndexedDB photoStore.
-// Every call runs as the signed-in user, so RLS limits it to their own rows
-// and their own <user_id>/ folder in the experience-photos bucket.
+// Every call runs as the signed-in user, so RLS limits writes to their own rows
+// and reads to their own rows plus accepted friends' shared rows (migration 005).
 //
-//   listExperiences({ minRating })  -> map markers + details (photos signed)
+//   listExperiences({ minRating })  -> own + friends' shared map markers (photos signed)
 //   saveExperience(input)           -> create or edit, uploads/removes photos
 //   deleteExperience(experience)    -> for Adam's Req 9 delete button
 //
-// Schema: supabase/migrations/002_experiences_photos_storage.sql
+// Schema: supabase/migrations/002_experiences_photos_storage.sql & 005_friends_view_shared_experiences.sql
 import { supabase } from './supabase';
 
 export const PHOTO_BUCKET = 'experience-photos';
@@ -24,6 +24,7 @@ export type Photo = {
 export type Experience = {
   id: number;
   userId: string;
+  ownerUsername?: string; // populated for accepted friends' shared experiences
   title: string;
   lat: number;
   lng: number;
@@ -68,7 +69,10 @@ async function currentUserId(): Promise<string> {
 }
 
 // Signs every photo path in one request and maps rows to Experience objects.
-async function withSignedPhotos(rows: ExperienceRow[]): Promise<Experience[]> {
+async function withSignedPhotos(
+  rows: ExperienceRow[],
+  friendUsernames: Map<string, string>
+): Promise<Experience[]> {
   const paths = rows.flatMap((row) => row.photos.map((p) => p.path));
   const urlByPath = new Map<string, string>();
   if (paths.length > 0) {
@@ -82,6 +86,7 @@ async function withSignedPhotos(rows: ExperienceRow[]): Promise<Experience[]> {
   return rows.map((row) => ({
     id: row.id,
     userId: row.user_id,
+    ownerUsername: friendUsernames.get(row.user_id),
     title: row.title,
     lat: row.lat,
     lng: row.lng,
@@ -97,19 +102,33 @@ async function withSignedPhotos(rows: ExperienceRow[]): Promise<Experience[]> {
   }));
 }
 
-// The signed-in user's experiences. minRating (1-5) keeps only experiences
-// rated at least that many stars; null/undefined returns everything.
+// Loads the signed-in user's experiences plus accepted friends' shared experiences
+// (RLS enforces that non-friends and unshared rows are never returned).
 export async function listExperiences(opts: { minRating?: number | null } = {}): Promise<Experience[]> {
   const userId = await currentUserId();
   const run = (columns: string) => {
-    let query = supabase.from('experiences').select(columns).eq('user_id', userId).order('created_at');
+    let query = supabase.from('experiences').select(columns).order('created_at');
     if (opts.minRating) query = query.gte('rating', opts.minRating);
     return query;
   };
   let { data, error } = await run(SELECT);
   if (missingShareColumn(error)) ({ data, error } = await run(SELECT_WITHOUT_SHARE));
   if (error) throw error;
-  return withSignedPhotos((data ?? []) as unknown as ExperienceRow[]);
+
+  const rows = (data ?? []) as unknown as ExperienceRow[];
+  const friendUsernames = new Map<string, string>();
+
+  // Look up usernames for any friend-owned experiences returned by RLS.
+  if (rows.some((row) => row.user_id !== userId)) {
+    const { data: friendships } = await supabase.rpc('my_friendships');
+    (friendships as Array<{ friend_id: string; friend_username: string; status: string }> | null)?.forEach((f) => {
+      if (f.status === 'accepted') {
+        friendUsernames.set(f.friend_id, f.friend_username);
+      }
+    });
+  }
+
+  return withSignedPhotos(rows, friendUsernames);
 }
 
 export type SaveExperienceInput = {
